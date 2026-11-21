@@ -8,6 +8,7 @@ import {
   useCurrentGame,
   useLibraryStore,
   useNavigationStore,
+  usePlaytimeStatus,
   useUserStore,
 } from "./stores";
 import { api } from "./hydra-api";
@@ -21,6 +22,7 @@ import { getAuth } from "./events";
 import { HydraLogo } from "./components";
 import { formatDate } from "./hooks";
 import { syncAchievements } from "./achievements";
+import { findGame } from "./game-matching";
 import type { Game, User } from "./api-types";
 
 function Plugin() {
@@ -76,36 +78,12 @@ let trackedAppId: number | null = null;
 let trackedGame: Game | null = null;
 let trackedStartedAt: Date | null = null;
 
-const normalizeTitle = (title: string) =>
-  title.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-const findGame = (library: Game[], unAppID: number) => {
-  const appId = unAppID.toString();
-
-  const game = library.find(
-    (game) =>
-      game.objectId === appId ||
-      game.winePrefixPath?.split("/").includes(appId)
-  );
-
-  if (game) return game;
-
-  // Non-Steam shortcuts whose compatdata doesn't match the prefix Hydra knows
-  // (e.g. the shortcut was recreated) are matched by their name instead.
-  const displayName =
-    window.appStore?.GetAppOverviewByAppID(unAppID)?.display_name;
-
-  if (!displayName) return undefined;
-
-  return library.find(
-    (game) => normalizeTitle(game.title) === normalizeTitle(displayName)
-  );
-};
-
 const sendPlaytime = (game: Game, seconds: number, startedAt: Date) => {
   if (seconds <= 0) return;
 
   console.log("Updating playtime", seconds);
+
+  const { setLastUpdate } = usePlaytimeStatus.getState();
 
   api
     .put(`profile/games/${game.remoteId}`, {
@@ -114,8 +92,15 @@ const sendPlaytime = (game: Game, seconds: number, startedAt: Date) => {
         lastTimePlayed: startedAt,
       },
     })
+    .then(() => setLastUpdate({ at: new Date(), seconds, status: "sent" }))
     .catch((err) => {
       console.error("Failed to update playtime", err);
+      setLastUpdate({
+        at: new Date(),
+        seconds,
+        status: "failed",
+        error: String(err),
+      });
     });
 };
 
@@ -143,6 +128,7 @@ const startTracking = (unAppID: number, game: Game) => {
     useCurrentGame.getState();
 
   stopTracking();
+  usePlaytimeStatus.getState().reset();
 
   const startedAt = new Date();
   lastTick = startedAt.getTime();
@@ -176,6 +162,11 @@ const startTracking = (unAppID: number, game: Game) => {
     if (await isHydraLauncherRunning()) {
       // Hydra tracks the playtime itself while it's open
       console.log("Hydra is running, skipping playtime update");
+      usePlaytimeStatus.getState().setLastUpdate({
+        at: new Date(),
+        seconds: secondsSinceLastTick,
+        status: "skipped-hydra-running",
+      });
       return;
     }
 

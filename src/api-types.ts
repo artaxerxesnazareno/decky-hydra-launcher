@@ -61,3 +61,8 @@ export interface AchievementDefinition {
   icon: string;
   hidden: boolean;
 }
+
+export interface SteamShortcut {
+  appId: number;
+  name: string;
+}

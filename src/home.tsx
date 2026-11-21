@@ -9,6 +9,7 @@ import {
 import { api } from "./hydra-api";
 import { usePlaytime } from "./hooks";
 import { HydraLogo } from "./components/hydra-logo";
+import { Diagnostics } from "./diagnostics";
 import type { GameAssets } from "./api-types";
 
 export function Home() {
@@ -134,6 +135,8 @@ export function Home() {
             ))}
         </div>
       </PanelSection>
+
+      <Diagnostics />
     </>
   );
 }

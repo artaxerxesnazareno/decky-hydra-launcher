@@ -1,0 +1,219 @@
+import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
+import { useCallback, useState } from "react";
+import { api } from "./hydra-api";
+import {
+  getLibrary,
+  getSteamShortcuts,
+  getUnlockedAchievements,
+  isHydraLauncherRunning,
+} from "./events";
+import { uploadAchievements } from "./achievements";
+import { findGame } from "./game-matching";
+import { useCurrentGame, useLibraryStore, usePlaytimeStatus } from "./stores";
+import type { User } from "./api-types";
+
+type CheckStatus = "ok" | "warning" | "error" | "info";
+
+interface CheckResult {
+  status: CheckStatus;
+  title: string;
+  detail: string;
+}
+
+const STATUS_ICONS: Record<CheckStatus, string> = {
+  ok: "✅",
+  warning: "⚠️",
+  error: "❌",
+  info: "ℹ️",
+};
+
+const errorMessage = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
+const checkAccount = async (): Promise<CheckResult> => {
+  try {
+    const user = await api.get("profile/me").json<User>();
+    return {
+      status: "ok",
+      title: "Hydra account",
+      detail: `Logged in as ${user.displayName}`,
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      title: "Hydra account",
+      detail: `Could not reach your account: ${errorMessage(err)}`,
+    };
+  }
+};
+
+const checkHydraLauncher = async (): Promise<CheckResult> =>
+  (await isHydraLauncherRunning())
+    ? {
+        status: "info",
+        title: "Hydra Launcher",
+        detail: "Open, so Hydra tracks playtime and achievements itself",
+      }
+    : {
+        status: "ok",
+        title: "Hydra Launcher",
+        detail: "Closed, so the plugin tracks playtime and achievements",
+      };
+
+const checkPlaytime = (): CheckResult => {
+  const { objectId, elapsedTimeInMillis } = useCurrentGame.getState();
+  const { lastUpdate, totalSentInSeconds } = usePlaytimeStatus.getState();
+  const title = "Playtime";
+
+  if (!objectId) {
+    return {
+      status: "info",
+      title,
+      detail:
+        "No game running. Start a game from Steam, wait 15 seconds and run the test again.",
+    };
+  }
+
+  const elapsed = Math.floor(elapsedTimeInMillis / 1_000);
+
+  if (!lastUpdate) {
+    return {
+      status: "info",
+      title,
+      detail: `Tracking for ${elapsed}s, first update is sent after 10s`,
+    };
+  }
+
+  const at = lastUpdate.at.toLocaleTimeString();
+
+  switch (lastUpdate.status) {
+    case "sent":
+      return {
+        status: "ok",
+        title,
+        detail: `Tracking for ${elapsed}s, ${totalSentInSeconds}s sent to Hydra (last at ${at})`,
+      };
+    case "skipped-hydra-running":
+      return {
+        status: "info",
+        title,
+        detail: `Not sent at ${at} because Hydra is open and tracks it itself`,
+      };
+    case "failed":
+      return {
+        status: "error",
+        title,
+        detail: `Failed to send at ${at}: ${lastUpdate.error}`,
+      };
+  }
+};
+
+export function Diagnostics() {
+  const [running, setRunning] = useState(false);
+  const [results, setResults] = useState<CheckResult[]>([]);
+
+  const runDiagnostics = useCallback(async () => {
+    setRunning(true);
+    setResults([]);
+
+    const add = (result: CheckResult) =>
+      setResults((results) => [...results, result]);
+
+    try {
+      add(await checkAccount());
+      add(await checkHydraLauncher());
+      add(checkPlaytime());
+
+      const library = await getLibrary();
+      useLibraryStore.getState().setLibrary(library);
+
+      const shortcuts = await getSteamShortcuts();
+
+      for (const shortcut of shortcuts) {
+        const game = findGame(library, shortcut.appId, shortcut.name);
+
+        if (game) {
+          add({
+            status: "ok",
+            title: `Shortcut: ${shortcut.name}`,
+            detail: `Linked to "${game.title}"`,
+          });
+        }
+      }
+
+      const unlinked = shortcuts.filter(
+        (shortcut) => !findGame(library, shortcut.appId, shortcut.name)
+      );
+
+      if (unlinked.length) {
+        add({
+          status: "info",
+          title: "Shortcuts not linked to Hydra",
+          detail: `${unlinked.map((shortcut) => shortcut.name).join(", ")}. Playtime is not tracked for these.`,
+        });
+      }
+
+      for (const game of library.filter((game) => game.winePrefixPath)) {
+        const title = `Achievements: ${game.title}`;
+
+        try {
+          const achievements = await getUnlockedAchievements(
+            game.objectId,
+            game.winePrefixPath
+          );
+
+          if (!achievements.length) {
+            add({
+              status: "info",
+              title,
+              detail: "No unlocked achievements found on the Deck",
+            });
+            continue;
+          }
+
+          await uploadAchievements(game, achievements);
+
+          add({
+            status: "ok",
+            title,
+            detail: `${achievements.length} unlocked, synced to Hydra`,
+          });
+        } catch (err) {
+          add({
+            status: "error",
+            title,
+            detail: `Sync failed: ${errorMessage(err)}`,
+          });
+        }
+      }
+    } finally {
+      setRunning(false);
+    }
+  }, []);
+
+  return (
+    <PanelSection title="Diagnostics">
+      <PanelSectionRow>
+        <ButtonItem
+          layout="below"
+          disabled={running}
+          onClick={runDiagnostics}
+          description="Checks your account, playtime tracking and Steam shortcuts, and syncs the achievements found on the Deck."
+        >
+          {running ? "Testing..." : "Test playtime & achievements"}
+        </ButtonItem>
+      </PanelSectionRow>
+
+      {results.map((result, index) => (
+        <PanelSectionRow key={index}>
+          <div className="diagnostics-result">
+            <span className="diagnostics-result__title">
+              {STATUS_ICONS[result.status]} {result.title}
+            </span>
+            <span className="diagnostics-result__detail">{result.detail}</span>
+          </div>
+        </PanelSectionRow>
+      ))}
+    </PanelSection>
+  );
+}

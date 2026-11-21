@@ -3,7 +3,11 @@ import { api } from "./hydra-api";
 import { getUnlockedAchievements } from "./events";
 import { composeToastLogo } from "./helpers";
 import { useAuthStore } from "./stores";
-import type { AchievementDefinition, Game } from "./api-types";
+import type {
+  AchievementDefinition,
+  Game,
+  UnlockedAchievement,
+} from "./api-types";
 
 // Achievement names already sent to Hydra per game, so the same list is not
 // uploaded again on every poll and only new unlocks trigger a toast.
@@ -33,6 +37,14 @@ const notifyUnlockedAchievements = async (game: Game, names: string[]) => {
   }
 };
 
+export const uploadAchievements = (
+  game: Game,
+  achievements: UnlockedAchievement[]
+) =>
+  api.put("profile/games/achievements", {
+    json: { id: game.remoteId, achievements },
+  });
+
 export const syncAchievements = async (game: Game) => {
   if (!useAuthStore.getState().auth) return;
 
@@ -51,9 +63,7 @@ export const syncAchievements = async (game: Game) => {
     return;
   }
 
-  await api.put("profile/games/achievements", {
-    json: { id: game.remoteId, achievements: unlocked },
-  });
+  await uploadAchievements(game, unlocked);
 
   syncedAchievements.set(
     game.objectId,

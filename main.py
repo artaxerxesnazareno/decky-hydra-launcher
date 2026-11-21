@@ -5,6 +5,7 @@ import tempfile
 import decky
 
 from achievements import get_unlocked_achievements
+from steam_shortcuts import get_shortcuts
 
 PLUGIN_DIR = decky.DECKY_PLUGIN_DIR
 BACKEND_PATH = f"{PLUGIN_DIR}/bin/backend"
@@ -50,3 +51,6 @@ class Plugin:
 
     async def get_unlocked_achievements(self, object_id: str, wine_prefix: str | None):
         return get_unlocked_achievements(object_id, wine_prefix, STEAM_ROOT, decky.logger)
+
+    async def get_steam_shortcuts(self):
+        return get_shortcuts(STEAM_ROOT)

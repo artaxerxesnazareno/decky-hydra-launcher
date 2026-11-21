@@ -1,5 +1,10 @@
 import { callable } from "@decky/api";
-import type { Game, Auth, UnlockedAchievement } from "./api-types";
+import type {
+  Game,
+  Auth,
+  SteamShortcut,
+  UnlockedAchievement,
+} from "./api-types";
 
 export const getAuth = callable<[], Auth>("get_auth");
 export const getLibrary = callable<[], Game[]>("get_library");
@@ -21,3 +26,6 @@ export const getUnlockedAchievements = callable<
   [string, string | null],
   UnlockedAchievement[]
 >("get_unlocked_achievements");
+export const getSteamShortcuts = callable<[], SteamShortcut[]>(
+  "get_steam_shortcuts"
+);
