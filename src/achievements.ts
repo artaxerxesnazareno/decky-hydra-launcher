@@ -21,20 +21,27 @@ const getAchievementDefinitions = (objectId: string) =>
     .json<AchievementDefinition[]>()
     .catch(() => [] as AchievementDefinition[]);
 
-const notifyUnlockedAchievements = async (game: Game, names: string[]) => {
+// Returns the display names shown, so the diagnostics panel can report them
+export const notifyUnlockedAchievements = async (
+  game: Game,
+  names: string[]
+) => {
   const definitions = await getAchievementDefinitions(game.objectId);
 
-  for (const name of names) {
+  return names.map((name) => {
     const definition = definitions.find(
       (definition) => definition.name.toUpperCase() === name.toUpperCase()
     );
+    const displayName = definition?.displayName ?? name;
 
     toaster.toast({
       title: "Achievement unlocked",
-      body: definition?.displayName ?? name,
+      body: displayName,
       logo: composeToastLogo(definition?.icon ?? game.iconUrl),
     });
-  }
+
+    return displayName;
+  });
 };
 
 export const uploadAchievements = (

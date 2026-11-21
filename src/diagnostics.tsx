@@ -7,10 +7,13 @@ import {
   getUnlockedAchievements,
   isHydraLauncherRunning,
 } from "./events";
-import { uploadAchievements } from "./achievements";
+import {
+  notifyUnlockedAchievements,
+  uploadAchievements,
+} from "./achievements";
 import { findGame } from "./game-matching";
 import { useCurrentGame, useLibraryStore, usePlaytimeStatus } from "./stores";
-import type { User } from "./api-types";
+import type { Game, UnlockedAchievement, User } from "./api-types";
 
 type CheckStatus = "ok" | "warning" | "error" | "info";
 
@@ -153,6 +156,11 @@ export function Diagnostics() {
         });
       }
 
+      let latestUnlock: {
+        game: Game;
+        achievement: UnlockedAchievement;
+      } | null = null;
+
       for (const game of library.filter((game) => game.winePrefixPath)) {
         const title = `Achievements: ${game.title}`;
 
@@ -173,6 +181,15 @@ export function Diagnostics() {
 
           await uploadAchievements(game, achievements);
 
+          for (const achievement of achievements) {
+            if (
+              !latestUnlock ||
+              achievement.unlockTime > latestUnlock.achievement.unlockTime
+            ) {
+              latestUnlock = { game, achievement };
+            }
+          }
+
           add({
             status: "ok",
             title,
@@ -185,6 +202,25 @@ export function Diagnostics() {
             detail: `Sync failed: ${errorMessage(err)}`,
           });
         }
+      }
+
+      if (latestUnlock) {
+        const [displayName] = await notifyUnlockedAchievements(
+          latestUnlock.game,
+          [latestUnlock.achievement.name]
+        );
+
+        add({
+          status: "ok",
+          title: "Achievement notification",
+          detail: `Showed your latest unlock, "${displayName}" from ${latestUnlock.game.title}, the way new unlocks appear while playing`,
+        });
+      } else {
+        add({
+          status: "info",
+          title: "Achievement notification",
+          detail: "No unlocked achievements yet to preview the notification",
+        });
       }
     } finally {
       setRunning(false);
