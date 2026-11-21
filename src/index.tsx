@@ -20,6 +20,7 @@ import { backupAndUpload, getLibrary, isHydraLauncherRunning } from "./events";
 import { getAuth } from "./events";
 import { HydraLogo } from "./components";
 import { formatDate } from "./hooks";
+import { syncAchievements } from "./achievements";
 import type { Game, User } from "./api-types";
 
 function Plugin() {
@@ -62,108 +63,197 @@ function Plugin() {
   );
 }
 
-let updateInterval: NodeJS.Timeout;
-let lastTick: Date;
+const PLAYTIME_UPDATE_INTERVAL_IN_SECONDS = 10;
+const ACHIEVEMENTS_SYNC_INTERVAL_IN_MS = 30_000;
+// A gap longer than this between ticks means the Deck was suspended, which
+// should not count as playtime.
+const MAX_TICK_GAP_IN_SECONDS = 60;
+
+let updateInterval: NodeJS.Timeout | undefined;
+let achievementsInterval: NodeJS.Timeout | undefined;
+let lastTick: number;
+let trackedAppId: number | null = null;
+let trackedGame: Game | null = null;
+let trackedStartedAt: Date | null = null;
+
+const normalizeTitle = (title: string) =>
+  title.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const findGame = (library: Game[], unAppID: number) => {
+  const appId = unAppID.toString();
+
+  const game = library.find(
+    (game) =>
+      game.objectId === appId ||
+      game.winePrefixPath?.split("/").includes(appId)
+  );
+
+  if (game) return game;
+
+  // Non-Steam shortcuts whose compatdata doesn't match the prefix Hydra knows
+  // (e.g. the shortcut was recreated) are matched by their name instead.
+  const displayName =
+    window.appStore?.GetAppOverviewByAppID(unAppID)?.display_name;
+
+  if (!displayName) return undefined;
+
+  return library.find(
+    (game) => normalizeTitle(game.title) === normalizeTitle(displayName)
+  );
+};
+
+const sendPlaytime = (game: Game, seconds: number, startedAt: Date) => {
+  if (seconds <= 0) return;
+
+  console.log("Updating playtime", seconds);
+
+  api
+    .put(`profile/games/${game.remoteId}`, {
+      json: {
+        playTimeDeltaInSeconds: seconds,
+        lastTimePlayed: startedAt,
+      },
+    })
+    .catch((err) => {
+      console.error("Failed to update playtime", err);
+    });
+};
+
+const syncGameAchievements = async (game: Game) => {
+  if (await isHydraLauncherRunning()) return;
+
+  await syncAchievements(game).catch((err) => {
+    console.error("Failed to sync achievements", err);
+  });
+};
+
+const stopTracking = () => {
+  clearInterval(updateInterval);
+  clearInterval(achievementsInterval);
+  updateInterval = undefined;
+  achievementsInterval = undefined;
+  trackedAppId = null;
+  trackedGame = null;
+  trackedStartedAt = null;
+  useCurrentGame.getState().clearGame();
+};
+
+const startTracking = (unAppID: number, game: Game) => {
+  const { setStartedAt, setObjectId, setRemoteId, setElapsedTimeInMillis } =
+    useCurrentGame.getState();
+
+  stopTracking();
+
+  const startedAt = new Date();
+  lastTick = startedAt.getTime();
+  trackedAppId = unAppID;
+  trackedGame = game;
+  trackedStartedAt = startedAt;
+
+  setObjectId(game.objectId);
+  setRemoteId(game.remoteId);
+  setStartedAt(startedAt);
+
+  console.log("Started at", startedAt);
+
+  updateInterval = setInterval(async () => {
+    const now = Date.now();
+    const secondsSinceLastTick = Math.floor((now - lastTick) / 1_000);
+
+    setElapsedTimeInMillis(now - startedAt.getTime());
+
+    if (secondsSinceLastTick > MAX_TICK_GAP_IN_SECONDS) {
+      console.log("Skipping suspended time", secondsSinceLastTick);
+      lastTick = now;
+      return;
+    }
+
+    if (secondsSinceLastTick < PLAYTIME_UPDATE_INTERVAL_IN_SECONDS) return;
+
+    // Advance by whole seconds so the fractions aren't lost on every update
+    lastTick += secondsSinceLastTick * 1_000;
+
+    if (await isHydraLauncherRunning()) {
+      // Hydra tracks the playtime itself while it's open
+      console.log("Hydra is running, skipping playtime update");
+      return;
+    }
+
+    sendPlaytime(game, secondsSinceLastTick, startedAt);
+  }, 1_000);
+
+  syncGameAchievements(game);
+  achievementsInterval = setInterval(
+    () => syncGameAchievements(game),
+    ACHIEVEMENTS_SYNC_INTERVAL_IN_MS
+  );
+};
+
+const onGameStopped = async (game: Game, startedAt: Date) => {
+  const { auth } = useAuthStore.getState();
+  const { hasActiveSubscription } = useUserStore.getState();
+
+  const isHydraRunning = await isHydraLauncherRunning();
+
+  if (!isHydraRunning) {
+    const remainingSeconds = Math.floor((Date.now() - lastTick) / 1_000);
+
+    if (remainingSeconds <= MAX_TICK_GAP_IN_SECONDS) {
+      sendPlaytime(game, remainingSeconds, startedAt);
+    }
+  }
+
+  await syncGameAchievements(game);
+
+  // Check if there's any chance for the accessToken to be expired
+  if (
+    game.automaticCloudSync &&
+    auth &&
+    hasActiveSubscription &&
+    !isHydraRunning
+  ) {
+    await backupAndUpload(
+      game.objectId,
+      game.winePrefixPath,
+      auth.accessToken,
+      `Automatic Decky Backup from ${formatDate(new Date(), "en")}`
+    );
+
+    toaster.toast({
+      title: "Backup and upload successful",
+      body: "The game has been backed up and uploaded to the cloud",
+      logo: composeToastLogo(game.iconUrl),
+    });
+  }
+};
 
 const onAppLifetimeNotification = async (
   notification: AppLifetimeNotification
 ) => {
-  const {
-    clearGame,
-    setStartedAt,
-    setObjectId,
-    setRemoteId,
-    setElapsedTimeInMillis,
-  } = useCurrentGame.getState();
-  const { setLibrary } = useLibraryStore.getState();
-  const { auth } = useAuthStore.getState();
-  const { hasActiveSubscription } = useUserStore.getState();
+  const { unAppID, bRunning } = notification;
 
-  if (updateInterval) {
+  if (!bRunning) {
+    // Other apps closing must not stop tracking the current game
+    if (unAppID !== trackedAppId || !trackedGame || !trackedStartedAt) return;
+
+    const game = trackedGame;
+    const startedAt = trackedStartedAt;
+
     clearInterval(updateInterval);
+    clearInterval(achievementsInterval);
+    await onGameStopped(game, startedAt);
+    stopTracking();
+    return;
   }
 
-  clearGame();
+  if (unAppID === trackedAppId) return;
 
   const library = await getLibrary();
-  setLibrary(library);
+  useLibraryStore.getState().setLibrary(library);
 
-  const unAppID = notification.unAppID.toString();
+  const game = findGame(library, unAppID);
 
-  const game = library.find((game) => {
-    return game.objectId === unAppID || game.winePrefixPath?.includes(unAppID);
-  });
-
-  if (game) {
-    if (notification.bRunning) {
-      const startedAt = new Date();
-      lastTick = startedAt;
-
-      setObjectId(game.objectId);
-      setRemoteId(game.remoteId);
-      setStartedAt(startedAt);
-
-      console.log("Started at", startedAt);
-
-      updateInterval = setInterval(async () => {
-        const secondsSinceLastTick = Math.floor(
-          (new Date().getTime() - lastTick.getTime()) / 1_000
-        );
-
-        console.log("Seconds since last tick", secondsSinceLastTick);
-
-        setElapsedTimeInMillis(Date.now() - startedAt.getTime());
-
-        if (secondsSinceLastTick >= 10) {
-          const isHydraRunning = await isHydraLauncherRunning();
-
-          if (isHydraRunning) {
-            console.log("Hydra is running, skipping playtime update");
-            return;
-          }
-
-          console.log("Updating playtime", secondsSinceLastTick);
-          lastTick = new Date();
-
-          api
-            .put(`profile/games/${game.remoteId}`, {
-              json: {
-                playTimeDeltaInSeconds: secondsSinceLastTick,
-                lastTimePlayed: startedAt,
-              },
-            })
-            .catch((err) => {
-              console.error("Failed to update playtime", err);
-            });
-        }
-      }, 1_000);
-
-      return;
-    }
-
-    const isHydraRunning = await isHydraLauncherRunning();
-
-    // Check if there's any chance for the accessToken to be expired
-    if (
-      game.automaticCloudSync &&
-      auth &&
-      hasActiveSubscription &&
-      !isHydraRunning
-    ) {
-      await backupAndUpload(
-        game.objectId,
-        game.winePrefixPath,
-        auth.accessToken,
-        `Automatic Decky Backup from ${formatDate(new Date(), "en")}`
-      );
-
-      toaster.toast({
-        title: "Backup and upload successful",
-        body: "The game has been backed up and uploaded to the cloud",
-        logo: composeToastLogo(game.iconUrl),
-      });
-    }
-  }
+  if (game) startTracking(unAppID, game);
 };
 
 export default definePlugin(() => {
@@ -211,10 +301,7 @@ export default definePlugin(() => {
     icon: <HydraLogo />,
     onDismount() {
       removeGameExecutionListener();
-
-      if (updateInterval) {
-        clearInterval(updateInterval);
-      }
+      stopTracking();
 
       WSClient.close();
     },

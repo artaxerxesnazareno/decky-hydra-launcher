@@ -4,8 +4,11 @@ import json
 import tempfile
 import decky
 
+from achievements import get_unlocked_achievements
+
 PLUGIN_DIR = decky.DECKY_PLUGIN_DIR
 BACKEND_PATH = f"{PLUGIN_DIR}/bin/backend"
+STEAM_ROOT = f"{decky.DECKY_USER_HOME}/.local/share/Steam"
 
 class Plugin:
     async def get_auth(self):
@@ -29,4 +32,21 @@ class Plugin:
     async def is_hydra_launcher_running(self):
         temp_dir = tempfile.gettempdir()
         lockfile = f"{temp_dir}/hydra-launcher.lock"
-        return os.path.exists(lockfile)
+        if not os.path.exists(lockfile):
+            return False
+
+        # Hydra only removes the lockfile on a clean exit. When it is killed (e.g.
+        # switching from Desktop Mode to Game Mode) the lockfile is left behind and
+        # the plugin would skip every playtime update until the next reboot.
+        if subprocess.run(["pgrep", "-x", "hydralauncher"], capture_output=True).returncode == 0:
+            return True
+
+        decky.logger.info("Removing stale Hydra Launcher lockfile")
+        try:
+            os.remove(lockfile)
+        except OSError:
+            pass
+        return False
+
+    async def get_unlocked_achievements(self, object_id: str, wine_prefix: str | None):
+        return get_unlocked_achievements(object_id, wine_prefix, STEAM_ROOT, decky.logger)

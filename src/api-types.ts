@@ -48,3 +48,16 @@ export interface User {
     backupsPerGameLimit: number;
   };
 }
+
+export interface UnlockedAchievement {
+  name: string;
+  unlockTime: number;
+}
+
+export interface AchievementDefinition {
+  name: string;
+  displayName: string;
+  description?: string;
+  icon: string;
+  hidden: boolean;
+}
