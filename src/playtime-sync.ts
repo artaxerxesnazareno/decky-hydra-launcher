@@ -162,10 +162,11 @@ export const getSteamPlaytime = async (appIds: number[]) => {
     const playtime = await SteamClient.Apps.GetPlaytime(appId).catch(
       () => undefined
     );
-    if (!playtime) continue;
+    // Steam returns an empty object for games the account doesn't own
+    if (!playtime?.nPlaytimeForever) continue;
 
     minutes += playtime.nPlaytimeForever;
-    lastPlayedAt = Math.max(lastPlayedAt, playtime.rtLastTimePlayed);
+    lastPlayedAt = Math.max(lastPlayedAt, playtime.rtLastTimePlayed ?? 0);
   }
 
   if (!minutes) return null;
