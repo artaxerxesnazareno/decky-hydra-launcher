@@ -120,7 +120,8 @@ const checkPlaytimeSync = async (library: Game[]): Promise<CheckResult> => {
     return {
       status: "info",
       title,
-      detail: "Checked after the current game closes, once Steam adds the session",
+      detail:
+        "Checked after the current game closes, once Steam adds the session",
     };
   }
 
@@ -130,7 +131,8 @@ const checkPlaytimeSync = async (library: Game[]): Promise<CheckResult> => {
     return {
       status: "error",
       title,
-      detail: "Could not compare with Hydra, playtime that failed to send is still queued",
+      detail:
+        "Could not compare with Hydra, playtime that failed to send is still queued",
     };
   }
 

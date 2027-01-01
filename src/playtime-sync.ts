@@ -1,6 +1,11 @@
 import { toaster } from "@decky/api";
 import { api } from "./hydra-api";
-import { getPlaytimeLedger, savePlaytimeLedger } from "./events";
+import {
+  getPlaytimeLedger,
+  getSteamShortcuts,
+  savePlaytimeLedger,
+} from "./events";
+import { findGame } from "./game-matching";
 import { composeToastLogo, formatDuration } from "./helpers";
 import { useUnsyncedPlaytime, type UnsyncedPlaytime } from "./stores";
 import type { Game, PlaytimeLedger, RemoteGame } from "./api-types";
@@ -106,31 +111,65 @@ const fetchRemoteGames = async () => {
       .json<RemoteGame[]>();
 
     for (const game of page) {
-      if (game.shop === "steam") games.set(game.objectId, game);
+      games.set(gameKey(game), game);
     }
 
     if (page.length < REMOTE_GAMES_PAGE_SIZE) return games;
   }
 };
 
-const getSteamPlaytime = (game: Game) => {
-  const overview = window.appStore?.GetAppOverviewByAppID(
-    Number(game.objectId)
-  );
-  if (!overview?.minutes_playtime_forever) return null;
+const gameKey = (game: { shop: string; objectId: string }) =>
+  `${game.shop}:${game.objectId}`;
 
-  return {
-    minutes: overview.minutes_playtime_forever,
-    lastPlayedAt: new Date(overview.rt_last_time_played * 1_000),
+// Every Steam app that launches a Hydra game: the Steam game itself and the
+// non-Steam shortcuts, matched the same way tracking matches them
+const getLinkedSteamApps = async (library: Game[]) => {
+  const linked = new Map<Game, number[]>();
+
+  const link = (game: Game | undefined, appId: number) => {
+    if (!game?.remoteId) return;
+    linked.set(game, [...(linked.get(game) ?? []), appId]);
   };
+
+  for (const game of library) {
+    if (game.shop === "steam") link(game, Number(game.objectId));
+  }
+
+  for (const shortcut of await getSteamShortcuts()) {
+    link(findGame(library, shortcut.appId, shortcut.name), shortcut.appId);
+  }
+
+  return linked;
+};
+
+// The app overview reports 0 minutes for non-Steam shortcuts, but Steam
+// does count their playtime and returns it here
+const getSteamPlaytime = async (appIds: number[]) => {
+  let minutes = 0;
+  let lastPlayedAt = 0;
+
+  for (const appId of appIds) {
+    const playtime = await SteamClient.Apps.GetPlaytime(appId).catch(
+      () => undefined
+    );
+    if (!playtime) continue;
+
+    minutes += playtime.nPlaytimeForever;
+    lastPlayedAt = Math.max(lastPlayedAt, playtime.rtLastTimePlayed);
+  }
+
+  return minutes
+    ? { minutes, lastPlayedAt: new Date(lastPlayedAt * 1_000) }
+    : null;
 };
 
 const latest = (date: Date, isoDate: string | null) =>
   isoDate && new Date(isoDate) > date ? new Date(isoDate) : date;
 
 /*
- * Steam keeps counting playtime for Steam games even when the plugin isn't
- * running, so every time Steam's total grows more than Hydra's, the difference
+ * Steam keeps counting playtime for Steam games and non-Steam shortcuts even
+ * when the plugin isn't running, so every time Steam's total grows more than
+ * Hydra's, the difference
  * was played without being synced and is sent now. Must not run while a game is
  * being tracked, as Steam only adds the session when the game closes.
  */
@@ -141,11 +180,12 @@ const reconcile = async (
 
   const current = await loadLedger();
 
-  const steamGames = library.flatMap((game) => {
-    if (game.shop !== "steam" || !game.remoteId) return [];
-    const steam = getSteamPlaytime(game);
-    return steam ? [{ game, steam }] : [];
-  });
+  const steamGames = [];
+
+  for (const [game, appIds] of await getLinkedSteamApps(library)) {
+    const steam = await getSteamPlaytime(appIds);
+    if (steam) steamGames.push({ game, steam });
+  }
 
   const result: PlaytimeSyncResult = {
     checked: steamGames.length,
@@ -157,10 +197,10 @@ const reconcile = async (
     const remoteGames = await fetchRemoteGames();
 
     for (const { game, steam } of steamGames) {
-      const remote = remoteGames.get(game.objectId);
+      const remote = remoteGames.get(gameKey(game));
       if (!remote) continue;
 
-      const baseline = current.games[game.objectId];
+      const baseline = current.games[gameKey(game)];
       const now = Date.now();
       let hydraSeconds = remote.playTimeInSeconds;
 
@@ -180,7 +220,7 @@ const reconcile = async (
           hydraSeconds !== baseline.hydraSeconds &&
           steam.lastPlayedAt.getTime() < baseline.at
         ) {
-          current.games[game.objectId] = { ...baseline, hydraSeconds };
+          current.games[gameKey(game)] = { ...baseline, hydraSeconds };
         }
         continue;
       }
@@ -236,7 +276,7 @@ const reconcile = async (
         }
       }
 
-      current.games[game.objectId] = {
+      current.games[gameKey(game)] = {
         steamMinutes: steam.minutes,
         hydraSeconds,
         at: now,
@@ -283,7 +323,7 @@ const acceptUnsyncedPlaytime = async (
 ) => {
   const current = await loadLedger();
 
-  current.games[unsynced.game.objectId] = {
+  current.games[gameKey(unsynced.game)] = {
     steamMinutes: unsynced.steamMinutes,
     hydraSeconds: unsynced.hydraSeconds + sentSeconds,
     at: Date.now(),
