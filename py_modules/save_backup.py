@@ -54,6 +54,7 @@ class SaveBackup:
         self.backups_dir = self.home / "GameSaves/ludusavi"
         self.log_path = self.home / "GameSaves/watcher.log"
         self.results_path = Path(settings_dir) / "save-backups.json"
+        self.screenshots_dir = self.home / "Pictures/Conquistas"
         self.heroic_library = self.home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/store_cache/legendary_library.json"
 
         uid = os.getuid()
@@ -273,6 +274,24 @@ class SaveBackup:
                 return None
         return len(files)
 
+    def upload_screenshot(self, path):
+        """Uploads an achievement screenshot next to the game's achievement files."""
+        game = Path(path).parent.name
+        result = self._run([self.rclone, "copyto", str(path), f"{self.remote}/conquistas/{game}/prints/{Path(path).name}",
+                            "--contimeout", "10s", "--timeout", "60s", "--retries", "3"])
+        if result.returncode != 0:
+            self._log(f"{game}: screenshot upload failed, retried on the next backup: {result.stderr.strip()[-200:]}")
+        return result.returncode == 0
+
+    def _copy_screenshots(self):
+        # Catches up on screenshots whose upload failed, e.g. while offline
+        if not self.screenshots_dir.is_dir():
+            return
+        for folder in self.screenshots_dir.iterdir():
+            if folder.is_dir():
+                self._run([self.rclone, "copy", str(folder), f"{self.remote}/conquistas/{folder.name}/prints",
+                           "--update", "--contimeout", "10s", "--timeout", "60s", "--retries", "2"])
+
     def backup(self, key, info):
         with self.lock:
             label = key
@@ -281,6 +300,7 @@ class SaveBackup:
                 self._log(f"CLOSED: {label} ({key}) -> {title or 'not recognized by Ludusavi'}")
 
                 achievements = self._copy_achievements(info, label)
+                self._copy_screenshots()
 
                 if not title:
                     self._copy_fallback(info, label)

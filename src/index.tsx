@@ -22,14 +22,25 @@ import { WSClient } from "./ws";
 import { composeToastLogo } from "./helpers";
 import { GameCloudSaves } from "./game-cloud-saves";
 import { AuthGuide } from "./auth-guide";
-import { backupAndUpload, getLibrary, isHydraLauncherRunning } from "./events";
+import {
+  backupAndUpload,
+  getLibrary,
+  isHydraLauncherRunning,
+  startAchievementScreenshots,
+  stopAchievementScreenshots,
+} from "./events";
 import { getAuth } from "./events";
 import { HydraLogo } from "./components";
 import { formatDate } from "./hooks";
 import { syncAchievements } from "./achievements";
 import { findGame } from "./game-matching";
 import { putPlaytime, queuePlaytime, reconcilePlaytime } from "./playtime-sync";
-import type { Game, SaveBackupResult, User } from "./api-types";
+import type {
+  AchievementUnlock,
+  Game,
+  SaveBackupResult,
+  User,
+} from "./api-types";
 
 function Plugin() {
   const { route, setRoute } = useNavigationStore();
@@ -89,6 +100,7 @@ let trackedAppId: number | null = null;
 let trackedGame: Game | null = null;
 let trackedStartedAt: Date | null = null;
 let reconcileTimeout: NodeJS.Timeout | undefined;
+let achievementsSync = Promise.resolve();
 
 const sendPlaytime = (game: Game, seconds: number, startedAt: Date) => {
   if (seconds <= 0) return;
@@ -111,12 +123,18 @@ const sendPlaytime = (game: Game, seconds: number, startedAt: Date) => {
     });
 };
 
-const syncGameAchievements = async (game: Game) => {
-  if (await isHydraLauncherRunning()) return;
+// Serialized, as an unlock can trigger a sync while the periodic one runs and
+// both would show the same toast
+const syncGameAchievements = (game: Game) => {
+  achievementsSync = achievementsSync.then(async () => {
+    if (await isHydraLauncherRunning()) return;
 
-  await syncAchievements(game).catch((err) => {
-    console.error("Failed to sync achievements", err);
+    await syncAchievements(game).catch((err) => {
+      console.error("Failed to sync achievements", err);
+    });
   });
+
+  return achievementsSync;
 };
 
 const scheduleReconcile = (delayInMs: number) => {
@@ -141,6 +159,7 @@ const stopTracking = () => {
   trackedGame = null;
   trackedStartedAt = null;
   useCurrentGame.getState().clearGame();
+  stopAchievementScreenshots();
 };
 
 const startTracking = (unAppID: number, game: Game) => {
@@ -159,6 +178,11 @@ const startTracking = (unAppID: number, game: Game) => {
 
   setObjectId(game.objectId);
   setRemoteId(game.remoteId);
+
+  // Achievements are read from Steam game ids, other stores have none on the Deck
+  if (game.shop === "steam") {
+    startAchievementScreenshots(game.objectId, game.winePrefixPath, game.title);
+  }
   setStartedAt(startedAt);
 
   console.log("Started at", startedAt);
@@ -315,6 +339,24 @@ export default definePlugin(() => {
     (result) => toaster.toast({ title: result.title, body: result.body })
   );
 
+  // Sent the moment an achievement file changes, much sooner than the
+  // periodic sync, with the screenshot taken of that moment
+  const achievementUnlockListener = addEventListener<[AchievementUnlock]>(
+    "achievement_unlocked",
+    (unlock) => {
+      if (trackedGame?.objectId === unlock.objectId) {
+        syncGameAchievements(trackedGame);
+      }
+
+      if (unlock.screenshot) {
+        toaster.toast({
+          title: "Screenshot saved",
+          body: `${unlock.names.join(", ")}, saved to Pictures/Conquistas and uploading to Google Drive`,
+        });
+      }
+    }
+  );
+
   const { unregister: removeGameExecutionListener } =
     SteamClient.GameSessions.RegisterForAppLifetimeNotifications(
       onAppLifetimeNotification
@@ -328,6 +370,7 @@ export default definePlugin(() => {
     onDismount() {
       removeGameExecutionListener();
       removeEventListener("save_backup", saveBackupListener);
+      removeEventListener("achievement_unlocked", achievementUnlockListener);
       stopTracking();
       clearTimeout(reconcileTimeout);
 

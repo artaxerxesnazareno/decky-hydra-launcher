@@ -1,6 +1,7 @@
 import asyncio
 import os
 import subprocess
+import threading
 import json
 import tempfile
 import decky
@@ -9,6 +10,7 @@ from achievements import find_achievement_files, get_unlocked_achievements
 from steam_shortcuts import get_shortcuts
 from playtime_ledger import load_ledger, save_ledger
 from save_backup import SaveBackup
+from achievement_screenshots import AchievementScreenshots
 
 PLUGIN_DIR = decky.DECKY_PLUGIN_DIR
 BACKEND_PATH = f"{PLUGIN_DIR}/bin/backend"
@@ -48,6 +50,13 @@ class Plugin:
         self.save_backup = SaveBackup(decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR, STEAM_ROOT,
                                       on_result, achievement_files, decky.logger)
 
+        def on_unlock(unlock):
+            if unlock["screenshot"] and self.save_backup.is_available():
+                threading.Thread(target=self.save_backup.upload_screenshot, args=(unlock["screenshot"],), daemon=True).start()
+            asyncio.run_coroutine_threadsafe(decky.emit("achievement_unlocked", unlock), loop)
+
+        self.achievement_screenshots = AchievementScreenshots(decky.DECKY_USER_HOME, STEAM_ROOT, on_unlock, decky.logger)
+
         if self.save_backup.is_available():
             self.save_backup.start()
         else:
@@ -56,6 +65,8 @@ class Plugin:
     async def _unload(self):
         if getattr(self, "save_backup", None):
             self.save_backup.stop()
+        if getattr(self, "achievement_screenshots", None):
+            self.achievement_screenshots.stop()
 
     async def get_auth(self):
         result = subprocess.run([BACKEND_PATH, "get-auth"], capture_output=True, text=True, check=True)
@@ -111,3 +122,9 @@ class Plugin:
 
     async def is_save_backup_available(self):
         return self.save_backup.is_available()
+
+    async def start_achievement_screenshots(self, object_id: str, wine_prefix: str | None, title: str):
+        self.achievement_screenshots.start(object_id, wine_prefix, title)
+
+    async def stop_achievement_screenshots(self):
+        self.achievement_screenshots.stop()

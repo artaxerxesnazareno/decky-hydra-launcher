@@ -100,6 +100,13 @@ export interface PlaytimeLedger {
   outbox: PendingPlaytime[];
 }
 
+export interface AchievementUnlock {
+  objectId: string;
+  names: string[];
+  // Where the screenshot of the moment was saved, if one could be taken
+  screenshot: string | null;
+}
+
 export interface SaveBackupResult {
   level: "success" | "warning" | "error";
   title: string;

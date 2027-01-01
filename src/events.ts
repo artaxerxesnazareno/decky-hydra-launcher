@@ -37,6 +37,13 @@ export const getPlaytimeLedger = callable<[], PlaytimeLedger>(
 export const savePlaytimeLedger = callable<[PlaytimeLedger], void>(
   "save_playtime_ledger"
 );
+export const startAchievementScreenshots = callable<
+  [string, string | null, string],
+  void
+>("start_achievement_screenshots");
+export const stopAchievementScreenshots = callable<[], void>(
+  "stop_achievement_screenshots"
+);
 export const getSaveBackups = callable<[], Record<string, SaveBackupResult>>(
   "get_save_backups"
 );
