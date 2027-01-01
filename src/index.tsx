@@ -18,6 +18,10 @@ import {
 } from "./stores";
 import { api } from "./hydra-api";
 import { Home } from "./home";
+import { AchievementsOverview } from "./achievements-overview";
+import { SaveBackups } from "./save-backups";
+import { BackButton } from "./dashboard";
+import { useDashboard } from "./stores/dashboard.store";
 import { WSClient } from "./ws";
 import { composeToastLogo } from "./helpers";
 import { GameCloudSaves } from "./game-cloud-saves";
@@ -68,6 +72,20 @@ function Plugin() {
         return <GameCloudSaves game={route.params.game as Game} />;
       case "home":
         return <Home />;
+      case "achievements":
+        return (
+          <>
+            <BackButton />
+            <AchievementsOverview />
+          </>
+        );
+      case "saves":
+        return (
+          <>
+            <BackButton />
+            <SaveBackups />
+          </>
+        );
       default:
         return null;
     }
@@ -336,7 +354,10 @@ export default definePlugin(() => {
   // Desktop Mode shows these as system notifications, Game Mode needs a toast
   const saveBackupListener = addEventListener<[SaveBackupResult]>(
     "save_backup",
-    (result) => toaster.toast({ title: result.title, body: result.body })
+    (result) => {
+      toaster.toast({ title: result.title, body: result.body });
+      useDashboard.getState().load();
+    }
   );
 
   // Sent the moment an achievement file changes, much sooner than the
@@ -347,6 +368,8 @@ export default definePlugin(() => {
       if (trackedGame?.objectId === unlock.objectId) {
         syncGameAchievements(trackedGame);
       }
+
+      useDashboard.getState().loadLatestAchievement();
 
       if (unlock.screenshot) {
         toaster.toast({

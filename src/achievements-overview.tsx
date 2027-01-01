@@ -1,12 +1,6 @@
 import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
-import { useCallback, useEffect, useState } from "react";
-import { useLibraryStore } from "./stores";
-import { getLibrary } from "./events";
-import {
-  getAchievementStatuses,
-  type AchievementStatus,
-  type GameAchievementStatus,
-} from "./achievement-status";
+import { useDashboard } from "./stores/dashboard.store";
+import type { AchievementStatus } from "./achievement-status";
 
 const describe = (status: AchievementStatus) => {
   switch (status.kind) {
@@ -32,31 +26,12 @@ const describe = (status: AchievementStatus) => {
 };
 
 export function AchievementsOverview() {
-  const [statuses, setStatuses] = useState<GameAchievementStatus[] | null>(
-    null
-  );
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      const library = await getLibrary();
-      useLibraryStore.getState().setLibrary(library);
-      setStatuses(await getAchievementStatuses(library));
-    } catch (err) {
-      console.error("Failed to check achievements", err);
-      setError(String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const {
+    achievementStatuses: statuses,
+    loading,
+    error,
+    load,
+  } = useDashboard();
 
   return (
     <PanelSection title="Achievements">

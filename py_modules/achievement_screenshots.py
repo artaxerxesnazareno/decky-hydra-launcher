@@ -121,6 +121,7 @@ class AchievementScreenshots:
                     shutil.move(str(shot), saved)
                     self.logger.info(f"Achievement screenshot saved to {saved}")
 
-                self.on_unlock({"objectId": object_id, "names": new_names, "screenshot": str(saved) if saved else None})
+                self.on_unlock({"objectId": object_id, "title": title, "names": new_names,
+                                "screenshot": str(saved) if saved else None})
             except Exception as err:
                 self.logger.error(f"Achievement watch failed: {err}")

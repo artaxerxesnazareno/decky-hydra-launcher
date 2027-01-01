@@ -11,8 +11,8 @@ import { usePlaytime } from "./hooks";
 import { HydraLogo } from "./components/hydra-logo";
 import { Diagnostics } from "./diagnostics";
 import { UnsyncedPlaytimeSection } from "./unsynced-playtime";
-import { AchievementsOverview } from "./achievements-overview";
-import { SaveBackups } from "./save-backups";
+import { LatestAchievementCard, SyncSummary } from "./dashboard";
+import { useDashboard } from "./stores/dashboard.store";
 import type { GameAssets } from "./api-types";
 
 export function Home() {
@@ -39,6 +39,10 @@ export function Home() {
       getGameCurrentlyPlaying();
     }
   }, [objectId, getGameCurrentlyPlaying]);
+
+  useEffect(() => {
+    useDashboard.getState().load();
+  }, []);
 
   const playingNowContent = useMemo(() => {
     if (objectId) {
@@ -108,6 +112,10 @@ export function Home() {
 
       <UnsyncedPlaytimeSection />
 
+      <LatestAchievementCard />
+
+      <SyncSummary />
+
       <PanelSection title="Playing now">{playingNowContent}</PanelSection>
 
       <PanelSection title="Playable on the Deck">
@@ -140,10 +148,6 @@ export function Home() {
             ))}
         </div>
       </PanelSection>
-
-      <AchievementsOverview />
-
-      <SaveBackups />
 
       <Diagnostics />
     </>

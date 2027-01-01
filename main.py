@@ -4,6 +4,8 @@ import subprocess
 import threading
 import json
 import tempfile
+import time
+import base64
 import decky
 
 from achievements import find_achievement_files, get_unlocked_achievements
@@ -16,6 +18,26 @@ PLUGIN_DIR = decky.DECKY_PLUGIN_DIR
 BACKEND_PATH = f"{PLUGIN_DIR}/bin/backend"
 STEAM_ROOT = f"{decky.DECKY_USER_HOME}/.local/share/Steam"
 LEDGER_PATH = f"{decky.DECKY_PLUGIN_SETTINGS_DIR}/playtime-ledger.json"
+UNLOCKS_PATH = f"{decky.DECKY_PLUGIN_SETTINGS_DIR}/achievement-unlocks.json"
+SCREENSHOTS_DIR = os.path.realpath(f"{decky.DECKY_USER_HOME}/Pictures/Conquistas")
+MAX_SAVED_UNLOCKS = 50
+
+
+def _load_unlocks():
+    try:
+        with open(UNLOCKS_PATH) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _save_unlock(unlock):
+    # Newest first, so the dashboard can show the latest moment
+    unlocks = [unlock, *_load_unlocks()][:MAX_SAVED_UNLOCKS]
+    tmp_path = f"{UNLOCKS_PATH}.tmp"
+    with open(tmp_path, "w") as f:
+        json.dump(unlocks, f)
+    os.replace(tmp_path, UNLOCKS_PATH)
 
 
 def _find_hydra_game(library, info):
@@ -51,6 +73,11 @@ class Plugin:
                                       on_result, achievement_files, decky.logger)
 
         def on_unlock(unlock):
+            unlock["at"] = int(time.time() * 1000)
+            try:
+                _save_unlock(unlock)
+            except OSError as err:
+                decky.logger.error(f"Failed to save achievement unlock: {err}")
             if unlock["screenshot"] and self.save_backup.is_available():
                 threading.Thread(target=self.save_backup.upload_screenshot, args=(unlock["screenshot"],), daemon=True).start()
             asyncio.run_coroutine_threadsafe(decky.emit("achievement_unlocked", unlock), loop)
@@ -128,3 +155,15 @@ class Plugin:
 
     async def stop_achievement_screenshots(self):
         self.achievement_screenshots.stop()
+
+    async def get_achievement_unlocks(self):
+        return _load_unlocks()
+
+    async def get_screenshot(self, path: str):
+        """Returns an achievement screenshot as a data URL the panel can show."""
+        real_path = os.path.realpath(path)
+        # Only screenshots the plugin took can be read
+        if not real_path.startswith(SCREENSHOTS_DIR + os.sep) or not os.path.isfile(real_path):
+            return None
+        with open(real_path, "rb") as f:
+            return "data:image/png;base64," + base64.b64encode(f.read()).decode()

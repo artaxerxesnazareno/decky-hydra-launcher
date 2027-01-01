@@ -365,6 +365,12 @@ const reconcile = async (
   return result;
 };
 
+export const getPendingPlaytimeSeconds = async () =>
+  Object.values((await loadLedger()).games).reduce(
+    (total, baseline) => total + (baseline.pendingSeconds ?? 0),
+    0
+  );
+
 export const reconcilePlaytime = (library: Game[]) => {
   reconciling ??= reconcile(library)
     .catch((err) => {

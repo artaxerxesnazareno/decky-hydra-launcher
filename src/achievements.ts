@@ -13,7 +13,7 @@ import type {
 // uploaded again on every poll and only new unlocks trigger a toast.
 const syncedAchievements = new Map<string, Set<string>>();
 
-const getAchievementDefinitions = (objectId: string) =>
+export const getAchievementDefinitions = (objectId: string) =>
   api
     .get(`games/steam/${objectId}/achievements`, {
       searchParams: { language: "en" },

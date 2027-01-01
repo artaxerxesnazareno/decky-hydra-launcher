@@ -1,6 +1,7 @@
 import { callable } from "@decky/api";
 import type {
   Game,
+  AchievementUnlock,
   Auth,
   PlaytimeLedger,
   SaveBackupResult,
@@ -43,6 +44,12 @@ export const startAchievementScreenshots = callable<
 >("start_achievement_screenshots");
 export const stopAchievementScreenshots = callable<[], void>(
   "stop_achievement_screenshots"
+);
+export const getAchievementUnlocks = callable<[], AchievementUnlock[]>(
+  "get_achievement_unlocks"
+);
+export const getScreenshot = callable<[string], string | null>(
+  "get_screenshot"
 );
 export const getSaveBackups = callable<[], Record<string, SaveBackupResult>>(
   "get_save_backups"

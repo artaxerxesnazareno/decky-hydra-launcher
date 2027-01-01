@@ -1,6 +1,7 @@
 import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
-import { useCallback, useEffect, useState } from "react";
-import { getSaveBackups, isSaveBackupAvailable } from "./events";
+import { useEffect, useState } from "react";
+import { isSaveBackupAvailable } from "./events";
+import { useDashboard } from "./stores/dashboard.store";
 import { formatDistanceToNow } from "date-fns";
 import type { SaveBackupResult } from "./api-types";
 
@@ -11,19 +12,12 @@ const LEVEL_ICONS: Record<SaveBackupResult["level"], string> = {
 };
 
 export function SaveBackups() {
-  const [results, setResults] = useState<SaveBackupResult[] | null>(null);
+  const { saveBackups: results, load } = useDashboard();
   const [available, setAvailable] = useState(true);
 
-  const load = useCallback(async () => {
-    setAvailable(await isSaveBackupAvailable());
-    setResults(
-      Object.values(await getSaveBackups()).sort((a, b) => b.at - a.at)
-    );
-  }, []);
-
   useEffect(() => {
-    load();
-  }, [load]);
+    isSaveBackupAvailable().then(setAvailable);
+  }, []);
 
   return (
     <PanelSection title="Saves">

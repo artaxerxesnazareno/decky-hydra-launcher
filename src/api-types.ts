@@ -102,7 +102,9 @@ export interface PlaytimeLedger {
 
 export interface AchievementUnlock {
   objectId: string;
+  title: string;
   names: string[];
+  at: number;
   // Where the screenshot of the moment was saved, if one could be taken
   screenshot: string | null;
 }

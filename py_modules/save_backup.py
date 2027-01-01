@@ -233,8 +233,9 @@ class SaveBackup:
     def _copy_fallback(self, info, label):
         users = Path(info.get("prefix", "")) / "drive_c/users/steamuser"
         if not users.is_dir():
-            self._report("warning", f"{label}: no saves found",
-                         "Ludusavi doesn't know this game and it has no Wine prefix, nothing was backed up", label)
+            # Launchers and apps started from Steam (Hydra, a browser) aren't
+            # games, so this is only logged instead of notifying every time
+            self._log(f"{label}: not recognized by Ludusavi and no Wine prefix, nothing to back up")
             return
         safe = re.sub(r'[\\/:*?"<>|]', "_", label)
         failed = []
