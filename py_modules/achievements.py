@@ -205,11 +205,20 @@ PROGRAM_DATA_LOCATIONS = [
 ]
 
 
-def _alternative_object_ids(object_id):
+COMPATDATA_ID_PATTERN = re.compile(r"/compatdata/(\d+)/pfx/?$")
+
+
+def _alternative_object_ids(object_id, wine_prefix):
     # Dishonored
-    if object_id == "205100":
-        return ["205100", "217980", "31292"]
-    return [object_id]
+    ids = ["205100", "217980", "31292"] if object_id == "205100" else [object_id]
+
+    # Emulators run from a non-Steam shortcut take the shortcut's app id from
+    # Steam's environment, so they save under the prefix's compatdata id instead
+    match = COMPATDATA_ID_PATTERN.search(wine_prefix.rstrip("/") + "/")
+    if match and match.group(1) not in ids:
+        ids.append(match.group(1))
+
+    return ids
 
 
 def _candidate_files(object_id, wine_prefix):
@@ -232,7 +241,7 @@ def _candidate_files(object_id, wine_prefix):
 
     for base, locations in bases:
         for folder, location, parser in locations:
-            for oid in _alternative_object_ids(object_id):
+            for oid in _alternative_object_ids(object_id, wine_prefix):
                 path = os.path.join(base, folder, *[part.replace("{id}", oid) for part in location])
                 real_path = os.path.realpath(path)
                 if real_path not in seen and os.path.isfile(path):

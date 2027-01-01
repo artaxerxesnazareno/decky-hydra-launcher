@@ -72,6 +72,10 @@ export interface RemoteGame {
   shop: string;
   playTimeInSeconds: number;
   lastTimePlayed: string | null;
+  achievementCount: number;
+  unlockedAchievementCount: number;
+  unlockedAchievementCountByPlatform?: Record<string, number>;
+  hasActiveEpicImport?: boolean;
 }
 
 // Steam's and Hydra's totals for a Steam game when they were last compared

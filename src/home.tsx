@@ -11,6 +11,7 @@ import { usePlaytime } from "./hooks";
 import { HydraLogo } from "./components/hydra-logo";
 import { Diagnostics } from "./diagnostics";
 import { UnsyncedPlaytimeSection } from "./unsynced-playtime";
+import { AchievementsOverview } from "./achievements-overview";
 import type { GameAssets } from "./api-types";
 
 export function Home() {
@@ -138,6 +139,8 @@ export function Home() {
             ))}
         </div>
       </PanelSection>
+
+      <AchievementsOverview />
 
       <Diagnostics />
     </>

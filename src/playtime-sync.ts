@@ -98,7 +98,7 @@ const flushOutbox = async () => {
   return !remaining.length;
 };
 
-const fetchRemoteGames = async () => {
+export const fetchRemoteGames = async () => {
   const games = new Map<string, RemoteGame>();
 
   for (let skip = 0; ; skip += REMOTE_GAMES_PAGE_SIZE) {
@@ -116,12 +116,12 @@ const fetchRemoteGames = async () => {
   }
 };
 
-const gameKey = (game: { shop: string; objectId: string }) =>
+export const gameKey = (game: { shop: string; objectId: string }) =>
   `${game.shop}:${game.objectId}`;
 
 // Every Steam app that launches a Hydra game: the Steam game itself and the
 // non-Steam shortcuts, matched the same way tracking matches them
-const getLinkedSteamApps = async (library: Game[]) => {
+export const getLinkedSteamApps = async (library: Game[]) => {
   const linked = new Map<Game, number[]>();
 
   const link = (game: Game | undefined, appId: number) => {
@@ -142,7 +142,7 @@ const getLinkedSteamApps = async (library: Game[]) => {
 
 // The app overview reports 0 minutes for non-Steam shortcuts, but Steam
 // does count their playtime and returns it here
-const getSteamPlaytime = async (appIds: number[]) => {
+export const getSteamPlaytime = async (appIds: number[]) => {
   let minutes = 0;
   let lastPlayedAt = 0;
 
