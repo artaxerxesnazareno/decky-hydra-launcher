@@ -23,11 +23,23 @@ export interface PlaytimeSyncResult {
 let ledger: Promise<PlaytimeLedger> | undefined;
 let reconciling: Promise<PlaytimeSyncResult | null> | undefined;
 
+// The first version keyed Steam games by objectId alone
+const migrateLedger = (current: PlaytimeLedger) => {
+  for (const [key, baseline] of Object.entries(current.games)) {
+    if (key.includes(":")) continue;
+    current.games[`steam:${key}`] ??= baseline;
+    delete current.games[key];
+  }
+  return current;
+};
+
 const loadLedger = () => {
-  ledger ??= getPlaytimeLedger().catch((err) => {
-    ledger = undefined;
-    throw err;
-  });
+  ledger ??= getPlaytimeLedger()
+    .then(migrateLedger)
+    .catch((err) => {
+      ledger = undefined;
+      throw err;
+    });
   return ledger;
 };
 
