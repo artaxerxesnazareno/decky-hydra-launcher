@@ -73,6 +73,9 @@ const ACHIEVEMENTS_SYNC_INTERVAL_IN_MS = 30_000;
 const MAX_TICK_GAP_IN_SECONDS = 60;
 // Steam adds a session to its playtime only after the game closes
 const RECONCILE_DELAY_AFTER_GAME_IN_MS = 60_000;
+// Hydra accepts playtime only as fast as real time passes, so what it didn't
+// accept yet is retried while nothing else updates the game
+const PENDING_PLAYTIME_RETRY_IN_MS = 30 * 60_000;
 
 let updateInterval: NodeJS.Timeout | undefined;
 let achievementsInterval: NodeJS.Timeout | undefined;
@@ -118,7 +121,9 @@ const scheduleReconcile = (delayInMs: number) => {
 
     const library = await getLibrary();
     useLibraryStore.getState().setLibrary(library);
-    await reconcilePlaytime(library);
+    const result = await reconcilePlaytime(library);
+
+    if (result?.pendingSeconds) scheduleReconcile(PENDING_PLAYTIME_RETRY_IN_MS);
   }, delayInMs);
 };
 

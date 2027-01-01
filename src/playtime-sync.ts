@@ -13,11 +13,14 @@ import type { Game, PlaytimeLedger, RemoteGame } from "./api-types";
 // Steam only records whole minutes, so smaller differences are rounding
 const MIN_UNSYNCED_SECONDS = 120;
 const REMOTE_GAMES_PAGE_SIZE = 100;
+// Room for the Deck's clock being ahead of Hydra's
+const CLOCK_MARGIN_IN_SECONDS = 30;
 
 export interface PlaytimeSyncResult {
   checked: number;
   synced: { game: Game; seconds: number }[];
   unsynced: UnsyncedPlaytime[];
+  pendingSeconds: number;
 }
 
 let ledger: Promise<PlaytimeLedger> | undefined;
@@ -180,6 +183,40 @@ export const getSteamPlaytime = async (appIds: number[]) => {
 const latest = (date: Date, isoDate: string | null) =>
   isoDate && new Date(isoDate) > date ? new Date(isoDate) : date;
 
+const fetchRemoteGame = (game: Game) =>
+  api.get(`profile/games/${game.shop}/${game.objectId}`).json<RemoteGame>();
+
+/*
+ * Hydra only adds as much playtime as has passed since the game's record was
+ * last updated, and silently drops the rest. So only what fits is sent, and
+ * Hydra's total is read back to know how much it really accepted.
+ */
+const sendUnsyncedPlaytime = async (
+  game: Game,
+  seconds: number,
+  lastTimePlayed: Date
+) => {
+  const before = await fetchRemoteGame(game);
+
+  const acceptedSeconds =
+    Math.floor(
+      (Date.now() - new Date(before.updatedAt ?? 0).getTime()) / 1_000
+    ) - CLOCK_MARGIN_IN_SECONDS;
+  const delta = Math.min(seconds, acceptedSeconds);
+
+  if (delta < MIN_UNSYNCED_SECONDS) {
+    return { hydraSeconds: before.playTimeInSeconds, sentSeconds: 0 };
+  }
+
+  await putPlaytime(game.remoteId, delta, lastTimePlayed);
+  const after = await fetchRemoteGame(game);
+
+  return {
+    hydraSeconds: after.playTimeInSeconds,
+    sentSeconds: after.playTimeInSeconds - before.playTimeInSeconds,
+  };
+};
+
 /*
  * Steam keeps counting playtime for Steam games and non-Steam shortcuts even
  * when the plugin isn't running, so every time Steam's total grows more than
@@ -205,6 +242,7 @@ const reconcile = async (
     checked: steamGames.length,
     synced: [],
     unsynced: [],
+    pendingSeconds: 0,
   };
 
   if (steamGames.length) {
@@ -214,9 +252,10 @@ const reconcile = async (
       const remote = remoteGames.get(gameKey(game));
       if (!remote) continue;
 
-      const baseline = current.games[gameKey(game)];
+      const key = gameKey(game);
+      const baseline = current.games[key];
       const now = Date.now();
-      let hydraSeconds = remote.playTimeInSeconds;
+      const hydraSeconds = remote.playTimeInSeconds;
 
       const unsynced: UnsyncedPlaytime = {
         game,
@@ -226,70 +265,96 @@ const reconcile = async (
         lastPlayedAt: latest(steam.lastPlayedAt, remote.lastTimePlayed),
       };
 
-      if (baseline?.steamMinutes === steam.minutes) {
-        // Played through Hydra itself (e.g. launched by Hydra in Desktop Mode),
-        // which Steam doesn't count. Only trusted when Steam hasn't started the
-        // game since, as Steam may still be about to add that session.
-        if (
-          hydraSeconds !== baseline.hydraSeconds &&
-          steam.lastPlayedAt.getTime() < baseline.at
-        ) {
-          current.games[gameKey(game)] = { ...baseline, hydraSeconds };
-        }
-        continue;
-      }
-
       if (!baseline) {
-        unsynced.seconds = steam.minutes * 60 - hydraSeconds;
-
         // Steam's total can include hours from before the game was in Hydra,
         // which is accepted once so everything played is counted from then on
-        if (unsynced.seconds < MIN_UNSYNCED_SECONDS) {
-          unsynced.seconds = 0;
-        }
-      } else {
-        unsynced.seconds =
-          (steam.minutes - baseline.steamMinutes) * 60 -
-          (hydraSeconds - baseline.hydraSeconds);
+        unsynced.seconds = steam.minutes * 60 - hydraSeconds;
+      } else if (
+        steam.minutes === baseline.steamMinutes &&
+        hydraSeconds >= baseline.hydraSeconds
+      ) {
+        // Steam added nothing, so Hydra's growth was played through Hydra
+        // itself (e.g. launched by Hydra in Desktop Mode). Only trusted when
+        // Steam hasn't started the game since, as it may be about to add it.
+        if (steam.lastPlayedAt.getTime() >= baseline.at) continue;
 
-        if (unsynced.seconds < MIN_UNSYNCED_SECONDS) {
-          unsynced.seconds = 0;
-        } else if (unsynced.seconds > (now - baseline.at) / 1_000) {
-          // More than the time since the last comparison can't be real, e.g.
-          // Steam's total was reset or synced from another device
+        if (hydraSeconds > baseline.hydraSeconds) {
+          current.games[key] = { ...baseline, hydraSeconds };
+        }
+
+        unsynced.seconds = baseline.pendingSeconds ?? 0;
+        if (unsynced.seconds < MIN_UNSYNCED_SECONDS) continue;
+      } else {
+        const hydraGrowth = hydraSeconds - baseline.hydraSeconds;
+        const played =
+          (steam.minutes - baseline.steamMinutes) * 60 -
+          Math.max(hydraGrowth, 0);
+
+        // Hydra never loses playtime, so a lower total means playtime a
+        // previous version thought was sent was dropped by Hydra
+        const pending =
+          (baseline.pendingSeconds ?? 0) - Math.min(hydraGrowth, 0);
+
+        unsynced.seconds = played + pending;
+
+        // More than the time since the last comparison can't be real, e.g.
+        // Steam's total was reset or synced from another device
+        if (
+          played >= MIN_UNSYNCED_SECONDS &&
+          played > (now - baseline.at) / 1_000
+        ) {
           result.unsynced.push(unsynced);
           continue;
         }
       }
 
-      if (unsynced.seconds) {
-        try {
-          await putPlaytime(
-            game.remoteId,
-            unsynced.seconds,
-            unsynced.lastPlayedAt
-          );
-        } catch (err) {
-          // No baseline is saved so the same difference is found next time
-          console.error("Failed to sync unsynced playtime", err);
-          continue;
-        }
+      if (unsynced.seconds < MIN_UNSYNCED_SECONDS) {
+        current.games[key] = {
+          steamMinutes: steam.minutes,
+          hydraSeconds,
+          at: now,
+        };
+        continue;
+      }
 
-        hydraSeconds += unsynced.seconds;
-        result.synced.push({ game, seconds: unsynced.seconds });
+      let sent;
+
+      try {
+        sent = await sendUnsyncedPlaytime(
+          game,
+          unsynced.seconds,
+          unsynced.lastPlayedAt
+        );
+      } catch (err) {
+        // The baseline is kept so the same difference is found next time
+        console.error("Failed to sync unsynced playtime", err);
+        continue;
+      }
+
+      const pendingSeconds = unsynced.seconds - sent.sentSeconds;
+
+      current.games[key] = {
+        steamMinutes: steam.minutes,
+        hydraSeconds: sent.hydraSeconds,
+        ...(pendingSeconds > 0 && { pendingSeconds }),
+        at: now,
+      };
+
+      result.pendingSeconds += Math.max(pendingSeconds, 0);
+
+      if (sent.sentSeconds > 0) {
+        result.synced.push({ game, seconds: sent.sentSeconds });
 
         toaster.toast({
           title: "Playtime synced",
-          body: `${formatDuration(unsynced.seconds)} of ${game.title} played while the plugin was off`,
+          body:
+            `${formatDuration(sent.sentSeconds)} of ${game.title} played while the plugin was off` +
+            (pendingSeconds >= MIN_UNSYNCED_SECONDS
+              ? `, ${formatDuration(pendingSeconds)} more later`
+              : ""),
           logo: composeToastLogo(game.iconUrl),
         });
       }
-
-      current.games[gameKey(game)] = {
-        steamMinutes: steam.minutes,
-        hydraSeconds,
-        at: now,
-      };
     }
 
     await saveLedger();
@@ -314,27 +379,33 @@ export const reconcilePlaytime = (library: Game[]) => {
 };
 
 export const syncUnsyncedPlaytime = async (unsynced: UnsyncedPlaytime) => {
-  await putPlaytime(
-    unsynced.game.remoteId,
+  const sent = await sendUnsyncedPlaytime(
+    unsynced.game,
     unsynced.seconds,
     unsynced.lastPlayedAt
   );
-  await acceptUnsyncedPlaytime(unsynced, unsynced.seconds);
+  await acceptUnsyncedPlaytime(
+    unsynced,
+    sent.hydraSeconds,
+    unsynced.seconds - sent.sentSeconds
+  );
 };
 
 export const ignoreUnsyncedPlaytime = (unsynced: UnsyncedPlaytime) =>
-  acceptUnsyncedPlaytime(unsynced, 0);
+  acceptUnsyncedPlaytime(unsynced, unsynced.hydraSeconds, 0);
 
 // From now on only what Steam records after this point counts as unsynced
 const acceptUnsyncedPlaytime = async (
   unsynced: UnsyncedPlaytime,
-  sentSeconds: number
+  hydraSeconds: number,
+  pendingSeconds: number
 ) => {
   const current = await loadLedger();
 
   current.games[gameKey(unsynced.game)] = {
     steamMinutes: unsynced.steamMinutes,
-    hydraSeconds: unsynced.hydraSeconds + sentSeconds,
+    hydraSeconds,
+    ...(pendingSeconds > 0 && { pendingSeconds }),
     at: Date.now(),
   };
 

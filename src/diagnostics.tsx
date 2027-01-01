@@ -7,10 +7,7 @@ import {
   getUnlockedAchievements,
   isHydraLauncherRunning,
 } from "./events";
-import {
-  notifyUnlockedAchievements,
-  uploadAchievements,
-} from "./achievements";
+import { notifyUnlockedAchievements, uploadAchievements } from "./achievements";
 import { findGame } from "./game-matching";
 import { reconcilePlaytime } from "./playtime-sync";
 import { formatDuration } from "./helpers";
@@ -139,21 +136,27 @@ const checkPlaytimeSync = async (library: Game[]): Promise<CheckResult> => {
   const synced = result.synced.map(
     ({ game, seconds }) => `${formatDuration(seconds)} of ${game.title}`
   );
+  const pending = result.pendingSeconds
+    ? ` ${formatDuration(result.pendingSeconds)} more is sent over the next hours, as Hydra only accepts as much playtime as real time has passed.`
+    : "";
 
   if (result.unsynced.length) {
     return {
       status: "warning",
       title,
-      detail: `${synced.length ? `Synced ${synced.join(", ")}. ` : ""}${result.unsynced.length} game(s) waiting for you to confirm, see "Unsynced playtime" at the top`,
+      detail: `${synced.length ? `Synced ${synced.join(", ")}. ` : ""}${result.unsynced.length} game(s) waiting for you to confirm, see "Unsynced playtime" at the top.${pending}`,
     };
   }
 
   return {
     status: "ok",
     title,
-    detail: synced.length
-      ? `Synced ${synced.join(", ")} recorded by Steam while the plugin was off`
-      : `Steam and Hydra agree for ${result.checked} Steam game(s)`,
+    detail:
+      (synced.length
+        ? `Synced ${synced.join(", ")} recorded by Steam while the plugin was off.`
+        : result.pendingSeconds
+          ? "Nothing Hydra can accept right now."
+          : `Steam and Hydra agree for ${result.checked} game(s)`) + pending,
   };
 };
 

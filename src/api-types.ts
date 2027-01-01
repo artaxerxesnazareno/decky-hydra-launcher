@@ -72,6 +72,7 @@ export interface RemoteGame {
   shop: string;
   playTimeInSeconds: number;
   lastTimePlayed: string | null;
+  updatedAt?: string;
   achievementCount: number;
   unlockedAchievementCount: number;
   unlockedAchievementCountByPlatform?: Record<string, number>;
@@ -82,6 +83,8 @@ export interface RemoteGame {
 export interface PlaytimeBaseline {
   steamMinutes: number;
   hydraSeconds: number;
+  // Found but not accepted by Hydra yet, sent on the next comparisons
+  pendingSeconds?: number;
   at: number;
 }
 
