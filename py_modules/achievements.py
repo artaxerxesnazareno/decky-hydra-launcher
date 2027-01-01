@@ -285,3 +285,10 @@ def get_unlocked_achievements(object_id, wine_prefix, steam_root, logger=None):
                 merged[key] = {"name": name, "unlockTime": achievement["unlockTime"]}
 
     return list(merged.values())
+
+
+def find_achievement_files(object_id, wine_prefix):
+    """Paths of the emulator files holding the game's achievements in its prefix."""
+    if not wine_prefix:
+        return []
+    return [path for path, _ in _candidate_files(object_id, wine_prefix)]

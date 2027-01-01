@@ -1,5 +1,10 @@
 import { staticClasses } from "@decky/ui";
-import { definePlugin, toaster } from "@decky/api";
+import {
+  addEventListener,
+  definePlugin,
+  removeEventListener,
+  toaster,
+} from "@decky/api";
 import { useEffect, useMemo } from "react";
 import { AppLifetimeNotification } from "@decky/ui/dist/globals/steam-client/GameSessions";
 import styles from "./styles/globals.scss";
@@ -24,7 +29,7 @@ import { formatDate } from "./hooks";
 import { syncAchievements } from "./achievements";
 import { findGame } from "./game-matching";
 import { putPlaytime, queuePlaytime, reconcilePlaytime } from "./playtime-sync";
-import type { Game, User } from "./api-types";
+import type { Game, SaveBackupResult, User } from "./api-types";
 
 function Plugin() {
   const { route, setRoute } = useNavigationStore();
@@ -304,6 +309,12 @@ export default definePlugin(() => {
       });
     });
 
+  // Desktop Mode shows these as system notifications, Game Mode needs a toast
+  const saveBackupListener = addEventListener<[SaveBackupResult]>(
+    "save_backup",
+    (result) => toaster.toast({ title: result.title, body: result.body })
+  );
+
   const { unregister: removeGameExecutionListener } =
     SteamClient.GameSessions.RegisterForAppLifetimeNotifications(
       onAppLifetimeNotification
@@ -316,6 +327,7 @@ export default definePlugin(() => {
     icon: <HydraLogo />,
     onDismount() {
       removeGameExecutionListener();
+      removeEventListener("save_backup", saveBackupListener);
       stopTracking();
       clearTimeout(reconcileTimeout);
 

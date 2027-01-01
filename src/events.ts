@@ -3,6 +3,7 @@ import type {
   Game,
   Auth,
   PlaytimeLedger,
+  SaveBackupResult,
   SteamShortcut,
   UnlockedAchievement,
 } from "./api-types";
@@ -35,4 +36,10 @@ export const getPlaytimeLedger = callable<[], PlaytimeLedger>(
 );
 export const savePlaytimeLedger = callable<[PlaytimeLedger], void>(
   "save_playtime_ledger"
+);
+export const getSaveBackups = callable<[], Record<string, SaveBackupResult>>(
+  "get_save_backups"
+);
+export const isSaveBackupAvailable = callable<[], boolean>(
+  "is_save_backup_available"
 );

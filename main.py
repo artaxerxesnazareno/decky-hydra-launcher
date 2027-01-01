@@ -1,19 +1,62 @@
+import asyncio
 import os
 import subprocess
 import json
 import tempfile
 import decky
 
-from achievements import get_unlocked_achievements
+from achievements import find_achievement_files, get_unlocked_achievements
 from steam_shortcuts import get_shortcuts
 from playtime_ledger import load_ledger, save_ledger
+from save_backup import SaveBackup
 
 PLUGIN_DIR = decky.DECKY_PLUGIN_DIR
 BACKEND_PATH = f"{PLUGIN_DIR}/bin/backend"
 STEAM_ROOT = f"{decky.DECKY_USER_HOME}/.local/share/Steam"
 LEDGER_PATH = f"{decky.DECKY_PLUGIN_SETTINGS_DIR}/playtime-ledger.json"
 
+
+def _find_hydra_game(library, info):
+    prefix = info.get("prefix", "").rstrip("/")
+    appid = info.get("appid")
+
+    for game in library:
+        if game.get("isDeleted"):
+            continue
+        game_prefix = (game.get("winePrefixPath") or "").rstrip("/")
+        if prefix and game_prefix == prefix:
+            return game
+        if appid and (game.get("objectId") == appid or f"/compatdata/{appid}/" in game_prefix + "/"):
+            return game
+    return None
+
+
 class Plugin:
+    async def _main(self):
+        loop = asyncio.get_running_loop()
+
+        def on_result(result):
+            asyncio.run_coroutine_threadsafe(decky.emit("save_backup", result), loop)
+
+        def achievement_files(info):
+            library = json.loads(subprocess.run([BACKEND_PATH, "get-library"], capture_output=True, text=True, check=True).stdout)
+            game = _find_hydra_game(library, info)
+            if not game or game.get("shop") != "steam":
+                return []
+            return find_achievement_files(game["objectId"], game.get("winePrefixPath") or info.get("prefix"))
+
+        self.save_backup = SaveBackup(decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR, STEAM_ROOT,
+                                      on_result, achievement_files, decky.logger)
+
+        if self.save_backup.is_available():
+            self.save_backup.start()
+        else:
+            decky.logger.info("Ludusavi or rclone not found, save backups are off")
+
+    async def _unload(self):
+        if getattr(self, "save_backup", None):
+            self.save_backup.stop()
+
     async def get_auth(self):
         result = subprocess.run([BACKEND_PATH, "get-auth"], capture_output=True, text=True, check=True)
         return json.loads(result.stdout)
@@ -62,3 +105,9 @@ class Plugin:
 
     async def save_playtime_ledger(self, ledger: dict):
         save_ledger(LEDGER_PATH, ledger)
+
+    async def get_save_backups(self):
+        return self.save_backup.get_results()
+
+    async def is_save_backup_available(self):
+        return self.save_backup.is_available()

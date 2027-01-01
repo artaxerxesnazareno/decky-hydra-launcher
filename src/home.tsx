@@ -12,6 +12,7 @@ import { HydraLogo } from "./components/hydra-logo";
 import { Diagnostics } from "./diagnostics";
 import { UnsyncedPlaytimeSection } from "./unsynced-playtime";
 import { AchievementsOverview } from "./achievements-overview";
+import { SaveBackups } from "./save-backups";
 import type { GameAssets } from "./api-types";
 
 export function Home() {
@@ -141,6 +142,8 @@ export function Home() {
       </PanelSection>
 
       <AchievementsOverview />
+
+      <SaveBackups />
 
       <Diagnostics />
     </>

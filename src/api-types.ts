@@ -99,3 +99,12 @@ export interface PlaytimeLedger {
   // Playtime that failed to send, retried before the next comparison
   outbox: PendingPlaytime[];
 }
+
+export interface SaveBackupResult {
+  level: "success" | "warning" | "error";
+  title: string;
+  body: string;
+  game: string;
+  bytes: number;
+  at: number;
+}
