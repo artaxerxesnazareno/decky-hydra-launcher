@@ -12,8 +12,6 @@ import type { Game, PlaytimeLedger, RemoteGame } from "./api-types";
 
 // Steam only records whole minutes, so smaller differences are rounding
 const MIN_UNSYNCED_SECONDS = 120;
-// Hydra and Steam both record when a session started, a few seconds apart
-const LAST_PLAYED_TOLERANCE_IN_MS = 5 * 60 * 1_000;
 const REMOTE_GAMES_PAGE_SIZE = 100;
 
 export interface PlaytimeSyncResult {
@@ -158,9 +156,12 @@ const getSteamPlaytime = async (appIds: number[]) => {
     lastPlayedAt = Math.max(lastPlayedAt, playtime.rtLastTimePlayed);
   }
 
-  return minutes
-    ? { minutes, lastPlayedAt: new Date(lastPlayedAt * 1_000) }
-    : null;
+  if (!minutes) return null;
+
+  return {
+    minutes,
+    lastPlayedAt: new Date(lastPlayedAt * 1_000),
+  };
 };
 
 const latest = (date: Date, isoDate: string | null) =>
@@ -169,9 +170,9 @@ const latest = (date: Date, isoDate: string | null) =>
 /*
  * Steam keeps counting playtime for Steam games and non-Steam shortcuts even
  * when the plugin isn't running, so every time Steam's total grows more than
- * Hydra's, the difference
- * was played without being synced and is sent now. Must not run while a game is
- * being tracked, as Steam only adds the session when the game closes.
+ * Hydra's, the difference was played without being synced and is sent now.
+ * Must not run while a game is being tracked, as Steam only adds the session
+ * when the game closes.
  */
 const reconcile = async (
   library: Game[]
@@ -226,54 +227,49 @@ const reconcile = async (
       }
 
       if (!baseline) {
-        // Steam's total includes hours played before the game was added to
-        // Hydra, so the first difference is only synced if the user confirms
         unsynced.seconds = steam.minutes * 60 - hydraSeconds;
 
-        const playedSinceHydra =
-          !remote.lastTimePlayed ||
-          steam.lastPlayedAt.getTime() >
-            new Date(remote.lastTimePlayed).getTime() +
-              LAST_PLAYED_TOLERANCE_IN_MS;
-
-        if (unsynced.seconds >= MIN_UNSYNCED_SECONDS && playedSinceHydra) {
-          result.unsynced.push(unsynced);
-          continue;
+        // Steam's total can include hours from before the game was in Hydra,
+        // which is accepted once so everything played is counted from then on
+        if (unsynced.seconds < MIN_UNSYNCED_SECONDS) {
+          unsynced.seconds = 0;
         }
       } else {
         unsynced.seconds =
           (steam.minutes - baseline.steamMinutes) * 60 -
           (hydraSeconds - baseline.hydraSeconds);
 
-        if (unsynced.seconds >= MIN_UNSYNCED_SECONDS) {
+        if (unsynced.seconds < MIN_UNSYNCED_SECONDS) {
+          unsynced.seconds = 0;
+        } else if (unsynced.seconds > (now - baseline.at) / 1_000) {
           // More than the time since the last comparison can't be real, e.g.
           // Steam's total was reset or synced from another device
-          if (unsynced.seconds > (now - baseline.at) / 1_000) {
-            result.unsynced.push(unsynced);
-            continue;
-          }
-
-          try {
-            await putPlaytime(
-              game.remoteId,
-              unsynced.seconds,
-              unsynced.lastPlayedAt
-            );
-          } catch (err) {
-            // The baseline is kept so the same difference is found next time
-            console.error("Failed to sync unsynced playtime", err);
-            continue;
-          }
-
-          hydraSeconds += unsynced.seconds;
-          result.synced.push({ game, seconds: unsynced.seconds });
-
-          toaster.toast({
-            title: "Playtime synced",
-            body: `${formatDuration(unsynced.seconds)} of ${game.title} played while the plugin was off`,
-            logo: composeToastLogo(game.iconUrl),
-          });
+          result.unsynced.push(unsynced);
+          continue;
         }
+      }
+
+      if (unsynced.seconds) {
+        try {
+          await putPlaytime(
+            game.remoteId,
+            unsynced.seconds,
+            unsynced.lastPlayedAt
+          );
+        } catch (err) {
+          // No baseline is saved so the same difference is found next time
+          console.error("Failed to sync unsynced playtime", err);
+          continue;
+        }
+
+        hydraSeconds += unsynced.seconds;
+        result.synced.push({ game, seconds: unsynced.seconds });
+
+        toaster.toast({
+          title: "Playtime synced",
+          body: `${formatDuration(unsynced.seconds)} of ${game.title} played while the plugin was off`,
+          logo: composeToastLogo(game.iconUrl),
+        });
       }
 
       current.games[gameKey(game)] = {

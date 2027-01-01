@@ -70,9 +70,9 @@ export function UnsyncedPlaytimeSection() {
     <PanelSection title="Unsynced playtime">
       <PanelSectionRow>
         <span className="diagnostics-result__detail">
-          Steam recorded more playtime than Hydra for these games. Add it if you
-          played them while the plugin was off, or ignore it if Steam counts
-          hours from before you used Hydra.
+          Steam recorded more playtime than could have been played since Hydra's
+          last session, probably hours from before you used Hydra. Add it only
+          if you really played it while the plugin was off.
         </span>
       </PanelSectionRow>
 
