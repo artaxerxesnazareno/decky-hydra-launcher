@@ -66,3 +66,29 @@ export interface SteamShortcut {
   appId: number;
   name: string;
 }
+
+export interface RemoteGame {
+  objectId: string;
+  shop: string;
+  playTimeInSeconds: number;
+  lastTimePlayed: string | null;
+}
+
+// Steam's and Hydra's totals for a Steam game when they were last compared
+export interface PlaytimeBaseline {
+  steamMinutes: number;
+  hydraSeconds: number;
+  at: number;
+}
+
+export interface PendingPlaytime {
+  remoteId: string;
+  seconds: number;
+  lastTimePlayed: string;
+}
+
+export interface PlaytimeLedger {
+  games: Record<string, PlaytimeBaseline>;
+  // Playtime that failed to send, retried before the next comparison
+  outbox: PendingPlaytime[];
+}

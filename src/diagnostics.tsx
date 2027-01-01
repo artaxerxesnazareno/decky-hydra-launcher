@@ -12,6 +12,8 @@ import {
   uploadAchievements,
 } from "./achievements";
 import { findGame } from "./game-matching";
+import { reconcilePlaytime } from "./playtime-sync";
+import { formatDuration } from "./helpers";
 import { useCurrentGame, useLibraryStore, usePlaytimeStatus } from "./stores";
 import type { Game, UnlockedAchievement, User } from "./api-types";
 
@@ -111,6 +113,48 @@ const checkPlaytime = (): CheckResult => {
   }
 };
 
+const checkPlaytimeSync = async (library: Game[]): Promise<CheckResult> => {
+  const title = "Unsynced playtime";
+
+  if (useCurrentGame.getState().objectId) {
+    return {
+      status: "info",
+      title,
+      detail: "Checked after the current game closes, once Steam adds the session",
+    };
+  }
+
+  const result = await reconcilePlaytime(library);
+
+  if (!result) {
+    return {
+      status: "error",
+      title,
+      detail: "Could not compare with Hydra, playtime that failed to send is still queued",
+    };
+  }
+
+  const synced = result.synced.map(
+    ({ game, seconds }) => `${formatDuration(seconds)} of ${game.title}`
+  );
+
+  if (result.unsynced.length) {
+    return {
+      status: "warning",
+      title,
+      detail: `${synced.length ? `Synced ${synced.join(", ")}. ` : ""}${result.unsynced.length} game(s) waiting for you to confirm, see "Unsynced playtime" at the top`,
+    };
+  }
+
+  return {
+    status: "ok",
+    title,
+    detail: synced.length
+      ? `Synced ${synced.join(", ")} recorded by Steam while the plugin was off`
+      : `Steam and Hydra agree for ${result.checked} Steam game(s)`,
+  };
+};
+
 export function Diagnostics() {
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<CheckResult[]>([]);
@@ -129,6 +173,8 @@ export function Diagnostics() {
 
       const library = await getLibrary();
       useLibraryStore.getState().setLibrary(library);
+
+      add(await checkPlaytimeSync(library));
 
       const shortcuts = await getSteamShortcuts();
 
@@ -234,7 +280,7 @@ export function Diagnostics() {
           layout="below"
           disabled={running}
           onClick={runDiagnostics}
-          description="Checks your account, playtime tracking and Steam shortcuts, and syncs the achievements found on the Deck."
+          description="Checks your account, playtime tracking and Steam shortcuts, syncs playtime Steam recorded while the plugin was off and the achievements found on the Deck."
         >
           {running ? "Testing..." : "Test playtime & achievements"}
         </ButtonItem>

@@ -23,6 +23,7 @@ import { HydraLogo } from "./components";
 import { formatDate } from "./hooks";
 import { syncAchievements } from "./achievements";
 import { findGame } from "./game-matching";
+import { putPlaytime, queuePlaytime, reconcilePlaytime } from "./playtime-sync";
 import type { Game, User } from "./api-types";
 
 function Plugin() {
@@ -70,6 +71,8 @@ const ACHIEVEMENTS_SYNC_INTERVAL_IN_MS = 30_000;
 // A gap longer than this between ticks means the Deck was suspended, which
 // should not count as playtime.
 const MAX_TICK_GAP_IN_SECONDS = 60;
+// Steam adds a session to its playtime only after the game closes
+const RECONCILE_DELAY_AFTER_GAME_IN_MS = 60_000;
 
 let updateInterval: NodeJS.Timeout | undefined;
 let achievementsInterval: NodeJS.Timeout | undefined;
@@ -77,6 +80,7 @@ let lastTick: number;
 let trackedAppId: number | null = null;
 let trackedGame: Game | null = null;
 let trackedStartedAt: Date | null = null;
+let reconcileTimeout: NodeJS.Timeout | undefined;
 
 const sendPlaytime = (game: Game, seconds: number, startedAt: Date) => {
   if (seconds <= 0) return;
@@ -85,16 +89,11 @@ const sendPlaytime = (game: Game, seconds: number, startedAt: Date) => {
 
   const { setLastUpdate } = usePlaytimeStatus.getState();
 
-  api
-    .put(`profile/games/${game.remoteId}`, {
-      json: {
-        playTimeDeltaInSeconds: seconds,
-        lastTimePlayed: startedAt,
-      },
-    })
+  putPlaytime(game.remoteId, seconds, startedAt)
     .then(() => setLastUpdate({ at: new Date(), seconds, status: "sent" }))
     .catch((err) => {
       console.error("Failed to update playtime", err);
+      queuePlaytime(game.remoteId, seconds, startedAt);
       setLastUpdate({
         at: new Date(),
         seconds,
@@ -110,6 +109,17 @@ const syncGameAchievements = async (game: Game) => {
   await syncAchievements(game).catch((err) => {
     console.error("Failed to sync achievements", err);
   });
+};
+
+const scheduleReconcile = (delayInMs: number) => {
+  clearTimeout(reconcileTimeout);
+  reconcileTimeout = setTimeout(async () => {
+    if (trackedGame || !useAuthStore.getState().auth) return;
+
+    const library = await getLibrary();
+    useLibraryStore.getState().setLibrary(library);
+    await reconcilePlaytime(library);
+  }, delayInMs);
 };
 
 const stopTracking = () => {
@@ -128,6 +138,7 @@ const startTracking = (unAppID: number, game: Game) => {
     useCurrentGame.getState();
 
   stopTracking();
+  clearTimeout(reconcileTimeout);
   usePlaytimeStatus.getState().reset();
 
   const startedAt = new Date();
@@ -225,7 +236,11 @@ const onAppLifetimeNotification = async (
 
   if (!bRunning) {
     // Other apps closing must not stop tracking the current game
-    if (unAppID !== trackedAppId || !trackedGame || !trackedStartedAt) return;
+    if (unAppID !== trackedAppId || !trackedGame || !trackedStartedAt) {
+      // e.g. a game that was already running when the plugin loaded
+      if (!trackedGame) scheduleReconcile(RECONCILE_DELAY_AFTER_GAME_IN_MS);
+      return;
+    }
 
     const game = trackedGame;
     const startedAt = trackedStartedAt;
@@ -234,6 +249,7 @@ const onAppLifetimeNotification = async (
     clearInterval(achievementsInterval);
     await onGameStopped(game, startedAt);
     stopTracking();
+    scheduleReconcile(RECONCILE_DELAY_AFTER_GAME_IN_MS);
     return;
   }
 
@@ -271,6 +287,9 @@ export default definePlugin(() => {
 
       getLibrary().then((library) => setLibrary(library));
 
+      // Finds playtime Steam recorded while the plugin wasn't running
+      scheduleReconcile(RECONCILE_DELAY_AFTER_GAME_IN_MS);
+
       WSClient.connect();
     })
     .catch(() => {
@@ -293,6 +312,7 @@ export default definePlugin(() => {
     onDismount() {
       removeGameExecutionListener();
       stopTracking();
+      clearTimeout(reconcileTimeout);
 
       WSClient.close();
     },

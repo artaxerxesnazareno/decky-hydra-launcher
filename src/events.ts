@@ -2,6 +2,7 @@ import { callable } from "@decky/api";
 import type {
   Game,
   Auth,
+  PlaytimeLedger,
   SteamShortcut,
   UnlockedAchievement,
 } from "./api-types";
@@ -28,4 +29,10 @@ export const getUnlockedAchievements = callable<
 >("get_unlocked_achievements");
 export const getSteamShortcuts = callable<[], SteamShortcut[]>(
   "get_steam_shortcuts"
+);
+export const getPlaytimeLedger = callable<[], PlaytimeLedger>(
+  "get_playtime_ledger"
+);
+export const savePlaytimeLedger = callable<[PlaytimeLedger], void>(
+  "save_playtime_ledger"
 );

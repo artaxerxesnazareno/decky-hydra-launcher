@@ -30,3 +30,11 @@ export const formatBytesToMbps = (bytesPerSecond: number): string => {
   const mbps = bitsPerSecond / (1024 * 1024);
   return `${Math.trunc(mbps * 10) / 10} Mbps`;
 };
+
+export const formatDuration = (seconds: number) => {
+  const totalMinutes = Math.round(seconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+};

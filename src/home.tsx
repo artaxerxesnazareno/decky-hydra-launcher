@@ -10,6 +10,7 @@ import { api } from "./hydra-api";
 import { usePlaytime } from "./hooks";
 import { HydraLogo } from "./components/hydra-logo";
 import { Diagnostics } from "./diagnostics";
+import { UnsyncedPlaytimeSection } from "./unsynced-playtime";
 import type { GameAssets } from "./api-types";
 
 export function Home() {
@@ -102,6 +103,8 @@ export function Home() {
           )}
         </div>
       </div>
+
+      <UnsyncedPlaytimeSection />
 
       <PanelSection title="Playing now">{playingNowContent}</PanelSection>
 

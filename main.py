@@ -6,10 +6,12 @@ import decky
 
 from achievements import get_unlocked_achievements
 from steam_shortcuts import get_shortcuts
+from playtime_ledger import load_ledger, save_ledger
 
 PLUGIN_DIR = decky.DECKY_PLUGIN_DIR
 BACKEND_PATH = f"{PLUGIN_DIR}/bin/backend"
 STEAM_ROOT = f"{decky.DECKY_USER_HOME}/.local/share/Steam"
+LEDGER_PATH = f"{decky.DECKY_PLUGIN_SETTINGS_DIR}/playtime-ledger.json"
 
 class Plugin:
     async def get_auth(self):
@@ -54,3 +56,9 @@ class Plugin:
 
     async def get_steam_shortcuts(self):
         return get_shortcuts(STEAM_ROOT)
+
+    async def get_playtime_ledger(self):
+        return load_ledger(LEDGER_PATH)
+
+    async def save_playtime_ledger(self, ledger: dict):
+        save_ledger(LEDGER_PATH, ledger)
